@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
-import { createEvent, createTask, getEvent, listEvents, PlannerError, updateTask } from './planner.mjs'
+import { assignTask, claimTask, createEvent, createTask, getEvent, listEvents, PlannerError, reviewTask, updateTask } from './planner.mjs'
 import { actorFor, signIn, signOut } from './auth.mjs'
 
 const types = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }
@@ -67,11 +67,15 @@ createServer(async (request, response) => {
     if (eventPath && method === 'POST' && eventPath[2]) {
       return send(response, 201, createTask(eventPath[1], actor, await readJson(request)))
     }
-    const taskPath = pathname.match(/^\/api\/tasks\/([\w-]+)(\/submission)?$/)
+    const taskPath = pathname.match(/^\/api\/tasks\/([\w-]+)(?:\/(submission|claim|assign|review))?$/)
     if (taskPath && method === 'POST') {
+      const [, id, step] = taskPath
       const payload = await readJson(request)
-      if (taskPath[2]) payload.action = 'submitted'
-      return send(response, 200, updateTask(taskPath[1], actor, payload))
+      if (step === 'claim') return send(response, 200, claimTask(id, actor))
+      if (step === 'assign') return send(response, 200, assignTask(id, actor, payload))
+      if (step === 'review') return send(response, 200, reviewTask(id, actor, payload))
+      if (step === 'submission') payload.action = 'submitted'
+      return send(response, 200, updateTask(id, actor, payload))
     }
     return send(response, 404, { error: 'Route not found.' })
   } catch (error) {
