@@ -5,6 +5,8 @@ const actions = byId('editor-actions')
 const labels = { open: 'Open', blocked: 'Blocked', submitted: 'Awaiting review', approved: 'Approved' }
 const dayFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 const displayDay = day => dayFormat.format(new Date(day))
+// Event status -> existing pill colours (no CSS changes needed)
+const statusPill = { Ready: 'approved', Blocked: 'blocked', 'At risk': 'submitted' }
 let actor
 let eventId
 let snapshot
@@ -101,15 +103,23 @@ function showView(next) {
 
 function render(data) {
   snapshot = data
-  const { event, tasks, people, activity, progress, status } = data
+  const { event, tasks, people, activity, progress, status, reasons } = data
   byId('event-title').textContent = event.title
   byId('event-date').textContent = displayDay(event.day)
   byId('goal').textContent = event.goal
   byId('event-status').textContent = status
-  byId('event-status').className = 'pill ' + (status === 'Ready' ? 'approved' : 'open')
+  byId('event-status').className = 'pill ' + (statusPill[status] || 'open')
   byId('progress').textContent = progress + '%'
   byId('progress-bar').value = progress
   byId('progress-bar').setAttribute('aria-label', 'Event readiness')
+  // Why the event has this status (created on first use, so index.html needs no change)
+  let why = byId('readiness-reasons')
+  if (!why) {
+    why = node('p', undefined, 'task-meta')
+    why.id = 'readiness-reasons'
+    byId('progress-bar').after(why)
+  }
+  why.textContent = (reasons || []).join(' · ')
   const counts = Object.fromEntries(Object.keys(labels).map(status => [status, tasks.filter(task => task.status === status).length]))
   byId('approved').textContent = counts.approved + ' / ' + tasks.length
   byId('review').textContent = counts.submitted
@@ -123,7 +133,8 @@ function render(data) {
     const item = node('li')
     item.append(node('strong', entry.name + ' · ' + entry.action + ' · ' + entry.title))
     if (entry.note) item.append(node('p', entry.note))
-    const time = node('time', displayDay(entry.created_at))
+    // entry.day is the club's calendar day (computed on the server), not the UTC day
+    const time = node('time', displayDay(entry.day || entry.created_at))
     time.dateTime = entry.created_at
     item.append(time)
     return item
@@ -175,6 +186,22 @@ function field(label, name, options = {}) {
   return wrapper
 }
 
+// Drop-down of club members, used when a lead assigns a task
+function personField(task) {
+  const wrapper = node('label', 'Assign to')
+  const select = node('select')
+  select.name = 'ownerId'
+  select.required = true
+  for (const person of snapshot.people) {
+    const option = node('option', person.name + ' · ' + person.role)
+    option.value = person.id
+    option.selected = person.id === task.owner_id
+    select.append(option)
+  }
+  wrapper.append(select)
+  return wrapper
+}
+
 function setupEditor(title, contents, submitLabel, onSave) {
   byId('editor-title').textContent = title
   byId('editor-error').textContent = ''
@@ -202,12 +229,84 @@ function showTask(task) {
       return api('tasks/' + task.id, { ...values, action })
     }), 'task-action'))
   }
+  // One-click actions (no form): call the API, redraw the board, close the dialog
+  const run = async (step, data) => {
+    byId('editor-error').textContent = ''
+    try {
+      render(await api('tasks/' + task.id + '/' + step, data))
+      editor.close()
+    } catch (error) { byId('editor-error').textContent = error.message }
+  }
+  // Actions that need a form (assign, send back): reuse the editor's save flow
+  const form = (label, controls, ready, onSave) => {
+    fields.append(button(label, () => setupEditor(task.title, [...summary, ...controls], ready, onSave), 'task-action'))
+  }
+
   if (task.owner_id === actor.id && task.status !== 'submitted') {
     edit('Submit work', 'submitted', [field('Evidence link or note', 'note', { type: 'textarea', max: 1000 })], 'Submit for review')
     edit(task.status === 'blocked' ? 'Update blocker' : 'Mark blocked', 'blocked', [
       field('What is blocking this task?', 'note', { type: 'textarea', max: 1000, value: task.status === 'blocked' ? task.note : '' })
     ], 'Save blocker')
   }
+  // Anyone can volunteer for a task nobody owns
+  if (!task.owner_id) {
+    fields.append(button('Claim this task', () => run('claim', {}), 'task-action'))
+  }
+  // Leads and secretaries assign or reassign
+  if (canManage()) {
+    form(task.owner_id ? 'Reassign' : 'Assign owner', [personField(task)], 'Assign',
+      values => api('tasks/' + task.id + '/assign', values))
+  }
+  // Sign-off: leads review work submitted by someone else
+  if (canManage() && task.status === 'submitted' && task.owner_id !== actor.id) {
+    fields.append(button('Approve', () => run('review', { decision: 'approved' }), 'task-action'))
+    form('Send back', [field('Why is it being sent back?', 'note', { type: 'textarea', max: 1000 })], 'Send back',
+      values => api('tasks/' + task.id + '/review', { decision: 'returned', note: values.note }))
+  }
+}
+
+// "Ask AI": a rule-based briefing built from this event's real task data.
+// It is deterministic (no API key, no network), so it works offline at a demo.
+function briefing() {
+  const { event, tasks, people, status, reasons } = snapshot
+  const names = new Map(people.map(person => [person.id, person.name]))
+  const today = new Date().toLocaleDateString('en-CA')
+  const owner = task => names.get(task.owner_id) || 'unassigned'
+  const lines = []
+   if (canManage()) {
+    lines.push(event.title + ' is ' + status + (reasons?.length ? ' (' + reasons.join(', ') + ').' : '.'))
+    const take = (list, make) => list.forEach(task => lines.push(make(task)))
+    take(tasks.filter(task => task.status === 'blocked'),
+      task => '1. Unblock "' + task.title + '" (' + owner(task) + '): ' + task.note)
+    take(tasks.filter(task => task.status === 'submitted' && task.owner_id && task.owner_id !== actor.id),
+      task => '2. Review "' + task.title + '" from ' + owner(task) + '.')
+    take(tasks.filter(task => task.status === 'submitted' && task.owner_id === actor.id),
+      task => '2. "' + task.title + '" is yours, so ask another lead to review it.')
+    take(tasks.filter(task => !task.owner_id && task.status !== 'approved'),
+      task => '3. Find an owner for "' + task.title + '"' +
+        (task.status === 'submitted' ? ' (submitted with no owner, so assign one before reviewing)' : '') +
+        (task.essential ? ' (essential).' : '.'))
+    take(tasks.filter(task => task.due < today && !['approved', 'submitted'].includes(task.status)),
+      task => '4. Overdue: "' + task.title + '" was due ' + displayDay(task.due) + ' (' + owner(task) + ').')
+    if (lines.length === 1) lines.push('Nothing needs attention right now.')
+  } else {
+    const mine = tasks.filter(task => task.owner_id === actor.id && task.status !== 'approved')
+      .sort((a, b) => a.due.localeCompare(b.due))
+    const next = mine[0]
+    if (!next) return 'You have no open tasks in ' + event.title + '. Open the board and claim an unassigned one.'
+    lines.push('Your next task: "' + next.title + '", due ' + displayDay(next.due) + '.')
+    if (next.status === 'blocked') {
+      lines.push('It is marked blocked: ' + next.note, 'Ask a lead for help, then update the blocker once it clears.')
+    } else if (next.status === 'submitted') {
+      lines.push('It is already submitted and waiting for a lead to review it.')
+    } else {
+      lines.push('1. Decide what "done" looks like and what evidence proves it.',
+        '2. Do the work.',
+        '3. Open the task and choose Submit work with a link or note.',
+        '4. If something stops you, choose Mark blocked and say what you need.')
+    }
+  }
+  return lines.join('\n')
 }
 
 function report(error) {
@@ -254,7 +353,10 @@ byId('ask-ai').addEventListener('click', () => {
 byId('close-assistant').addEventListener('click', () => assistant.close())
 byId('assistant-form').addEventListener('submit', event => {
   event.preventDefault()
-  byId('assistant-status').textContent = 'Couldn’t generate a suggestion. The planning assistant isn’t connected yet.'
+  const out = byId('assistant-status')
+  out.style.whiteSpace = 'pre-line'
+  out.style.color = 'inherit'
+  out.textContent = 'Suggested next steps, generated from this event\u2019s live task data:\n\n' + briefing()
 })
 byId('new-event').addEventListener('click', () => setupEditor('New event', [
   field('Event name', 'title', { max: 90 }), field('Event date', 'day', { type: 'date' }),

@@ -174,6 +174,7 @@ export function reviewTask(id, actor, { decision, note } = {}) {
     const task = taskById.get(id)
     if (!task) throw new PlannerError(404, 'Task not found.')
     if (task.status !== 'submitted') throw new PlannerError(409, 'Only submitted tasks can be reviewed.')
+    if (!task.owner_id) throw new PlannerError(409, 'Assign an owner before reviewing this task.')
     if (task.owner_id === actor.id) throw new PlannerError(403, 'You cannot review your own task.')
     if (decision === 'approved') {
       db.prepare("UPDATE tasks SET status = 'approved' WHERE id = ?").run(id)
