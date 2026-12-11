@@ -14,7 +14,7 @@ const eventById = db.prepare('SELECT * FROM events WHERE id = ?')
 const personById = db.prepare('SELECT * FROM people WHERE id = ?')
 
 // FIX 3 (date boundary): the club's calendar day, not the UTC day.
-// Set CLUB_TZ (e.g. "Asia/Kolkata"); defaults to the server's own timezone.
+// Set CLUB_TZ to change it; defaults to India time.
 const CLUB_TZ = process.env.CLUB_TZ || 'Asia/Kolkata'
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: CLUB_TZ }) // YYYY-MM-DD
 export const clubDay = iso => dayFormat.format(new Date(iso))
@@ -105,16 +105,19 @@ export function createEvent(actor, { title, goal, day } = {}) {
   return getEvent(id)
 }
 
-export function createTask(eventId, actor, { title, due, essential } = {}) {
+export function createTask(eventId, actor, { title, due, essential, ownerId } = {}) {
   requireManager(actor)
   if (!eventById.get(eventId)) throw new PlannerError(404, 'Event not found.')
   if (typeof essential !== 'boolean') throw new PlannerError(400, 'Specify whether the task is essential.')
+  // Optional owner (used when a lead accepts a draft from the meeting notes).
+  const owner = ownerId ? personById.get(ownerId) : null
+  if (ownerId && !owner) throw new PlannerError(400, 'Choose a valid person.')
   const id = randomUUID()
   return transaction(() => {
-    db.prepare("INSERT INTO tasks (id, event_id, title, due, status, essential, note) VALUES (?, ?, ?, ?, 'open', ?, '')").run(
-      id, eventId, requiredText(title, 'Task name', 120), dayValue(due), Number(essential)
+    db.prepare("INSERT INTO tasks (id, event_id, title, owner_id, due, status, essential, note) VALUES (?, ?, ?, ?, ?, 'open', ?, '')").run(
+      id, eventId, requiredText(title, 'Task name', 120), owner ? owner.id : null, dayValue(due), Number(essential)
     )
-    log(id, actor, 'created', '')
+    log(id, actor, 'created', owner ? 'for ' + owner.name : '')
     return getEvent(eventId)
   })
 }

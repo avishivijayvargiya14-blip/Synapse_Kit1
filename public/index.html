@@ -59,7 +59,7 @@
           </div>
         </header>
         <div class="metrics">
-          <article class="metric"><h2>Readiness</h2><strong id="progress"></strong><progress id="progress-bar" max="100"></progress></article>
+          <article class="metric"><h2>Readiness</h2><strong id="progress"></strong><p id ="progress-notes"></p><progress id="progress-bar" max="100"></progress></article>
           <article class="metric"><h2>Approved</h2><strong id="approved"></strong><span>Tasks signed off</span></article>
           <article class="metric"><h2>Awaiting review</h2><strong id="review"></strong><span>Submissions to check</span></article>
           <article class="metric"><h2>Blocked</h2><strong id="blocked"></strong><span>Tasks that need attention</span></article>
@@ -101,7 +101,7 @@
         <button id="close-assistant" type="button" aria-label="Close planning assistant">×</button>
       </div>
       <p id="assistant-context"></p>
-      <label>Your question<textarea id="assistant-question" rows="3" maxlength="400" required></textarea></label>
+      <label hidden>Your question<textarea id="assistant-question" rows="3" maxlength="400" required></textarea></label>
       <p class="error" id="assistant-status" role="status"></p>
       <div class="dialog-actions"><button type="submit" class="primary">Ask assistant</button></div>
     </form>
