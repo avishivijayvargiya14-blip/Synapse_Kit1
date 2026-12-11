@@ -12,8 +12,9 @@ let eventId
 let snapshot
 let view = 'board'
 let save
-let allEvents = []
-let shownMonth
+let calendar
+let calendarStarted = false
+let month = new Date().toLocaleDateString('en-CA').slice(0, 7)
 
 function node(tag, text, className) {
   const item = document.createElement(tag)
@@ -49,6 +50,8 @@ function showLogin() {
   actor = undefined
   eventId = undefined
   snapshot = undefined
+  calendar = undefined
+  calendarStarted = false
   if (editor.open) editor.close()
   byId('workspace').hidden = true
   byId('login').hidden = false
@@ -84,7 +87,6 @@ function renderNavigation(events) {
 async function selectEvent(id, events, data) {
   eventId = id
   renderNavigation(events)
-  allEvents = events  
   byId('notice').textContent = ''
   byId('task-search').value = ''
   byId('task-filter').value = ''
@@ -103,6 +105,7 @@ function showView(next) {
     tab.setAttribute('aria-pressed', String(active))
     byId(tab.dataset.view).hidden = !active
   }
+  if (view === 'calendar') loadCalendar().catch(report)
 }
 
 function render(data) {
@@ -117,12 +120,13 @@ function render(data) {
   byId('progress-bar').value = progress
   byId('progress-bar').setAttribute('aria-label', 'Event readiness')
   // Why the event has this status (created on first use, so index.html needs no change)
-  let why = byId('readiness-reasons')
+  let why = byId('progress-notes')
   if (!why) {
-    why = node('p', undefined, 'task-meta')
-    why.id = 'readiness-reasons'
-    byId('progress-bar').after(why)
+    why = node('p')
+    why.id = 'progress-notes'
+    byId('progress-bar').before(why)
   }
+  why.className = 'task-meta'
   why.textContent = (reasons || []).join(' · ')
   const counts = Object.fromEntries(Object.keys(labels).map(status => [status, tasks.filter(task => task.status === status).length]))
   byId('approved').textContent = counts.approved + ' / ' + tasks.length
@@ -145,40 +149,9 @@ function render(data) {
   }))
   if (!activity.length) byId('activity').append(node('li', 'Event activity will appear here.'))
   renderTasks()
-  shownMonth = new Date(event.day.slice(0, 7) + '-01')
-  renderCalendar()
 }
 
 function renderTasks() {
-  function renderCalendar() {
-  const year = shownMonth.getUTCFullYear()
-  const month = shownMonth.getUTCMonth()
-  const key = shownMonth.toISOString().slice(0, 7)
-  byId('calendar-heading').textContent = shownMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-
-  const cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(name => node('strong', name))
-  for (let i = 0; i < shownMonth.getUTCDay(); i++) cells.push(node('div'))
-
-  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
-  for (let number = 1; number <= days; number++) {
-    const day = key + '-' + String(number).padStart(2, '0')
-    const cell = node('div', undefined, 'day')
-    cell.append(node('span', number))
-    for (const event of allEvents.filter(event => event.day === day)) {
-      cell.append(button(event.title, () => selectEvent(event.id, allEvents).catch(report), 'cal-event'))
-    }
-    for (const task of snapshot.tasks.filter(task => task.due === day)) {
-      cell.append(button(task.title, () => showTask(task), 'cal-task'))
-    }
-    cells.push(cell)
-  }
-  byId('calendar-grid').replaceChildren(...cells)
-}
-
-function changeMonth(step) {
-  shownMonth.setUTCMonth(shownMonth.getUTCMonth() + step)
-  renderCalendar()
-}
   if (!snapshot) return
   const { tasks, people } = snapshot
   const filter = byId('task-filter').value
@@ -372,8 +345,6 @@ byId('sign-out').addEventListener('click', async () => {
 byId('views').addEventListener('click', event => {
   if (event.target.dataset.view) showView(event.target.dataset.view)
 })
-byId('prev-month').addEventListener('click', () => changeMonth(-1))
-byId('next-month').addEventListener('click', () => changeMonth(1))
 byId('task-search').addEventListener('input', renderTasks)
 byId('task-filter').addEventListener('change', renderTasks)
 byId('close-editor').addEventListener('click', () => editor.close())
@@ -478,6 +449,157 @@ function importNotes() {
 const importButton = button('Import notes', importNotes)
 importButton.className = byId('ask-ai').className
 byId('new-task').before(importButton)
+
+// ---- Calendar: every event and task deadline in one month view, with "I am taking part" ----
+const monthFormat = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+async function goToEvent(id) {
+  await selectEvent(id, await api('events'))
+}
+
+async function loadCalendar() {
+  calendar = await api('calendar')
+  if (!calendarStarted) {
+    // open on the month of the next upcoming event
+    const today = new Date().toLocaleDateString('en-CA')
+    const next = calendar.events.find(event => event.day >= today)
+    if (next) month = next.day.slice(0, 7)
+    calendarStarted = true
+  }
+  renderCalendar()
+}
+
+function shiftMonth(delta) {
+  const [year, number] = month.split('-').map(Number)
+  month = new Date(Date.UTC(year, number - 1 + delta, 1)).toISOString().slice(0, 7)
+  renderCalendar()
+}
+
+function renderCalendar() {
+  if (!calendar) return
+  const [year, number] = month.split('-').map(Number)
+  byId('calendar-heading').textContent = 'Calendar · ' + monthFormat.format(new Date(Date.UTC(year, number - 1, 1)))
+  const cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(name => node('strong', name))
+  const offset = (new Date(Date.UTC(year, number - 1, 1)).getUTCDay() + 6) % 7
+  for (let blank = 0; blank < offset; blank++) cells.push(node('div'))
+  const days = new Date(Date.UTC(year, number, 0)).getUTCDate()
+  for (let day = 1; day <= days; day++) {
+    const iso = month + '-' + String(day).padStart(2, '0')
+    const cell = node('div', undefined, 'day')
+    cell.append(node('small', String(day)))
+    for (const event of calendar.events.filter(event => event.day === iso)) {
+      cell.append(button((event.going ? '✓ ' : '') + event.title, () => showEventDay(event), 'cal-event'))
+    }
+    const due = calendar.tasks.filter(task => task.due === iso && task.status !== 'approved')
+    for (const task of due.slice(0, 3)) {
+      cell.append(button(task.title, () => goToEvent(task.event_id).catch(report), 'cal-task'))
+    }
+    if (due.length > 3) cell.append(node('small', '+' + (due.length - 3) + ' more due'))
+    cells.push(cell)
+  }
+  byId('calendar-grid').replaceChildren(...cells)
+  const mine = calendar.events.filter(event => event.going)
+  byId('calendar-mine').replaceChildren(...(mine.length
+    ? mine.map(event => {
+        const item = node('li')
+        item.append(node('strong', event.title), node('p', displayDay(event.day) + ' · ' + event.status))
+        return item
+      })
+    : [node('li', 'You have not marked any events yet. Open an event on the calendar and choose "I am taking part".')]))
+}
+
+function showEventDay(event) {
+  setupEditor(event.title, [
+    node('p', [displayDay(event.day), event.status].join(' · '), 'task-meta'),
+    node('p', event.goal),
+    node('p', event.attendees.length
+      ? 'Taking part: ' + event.attendees.map(person => person.name).join(', ')
+      : 'Nobody has marked that they are taking part yet.', 'task-meta')
+  ])
+  fields.append(
+    button(event.going ? 'I am not taking part' : 'I am taking part', async () => {
+      try {
+        calendar = await api('events/' + event.id + '/participation', { going: !event.going })
+        renderCalendar()
+        editor.close()
+      } catch (error) { byId('editor-error').textContent = error.message }
+    }, 'primary'),
+    button('Open event board', () => { editor.close(); goToEvent(event.id).catch(report) })
+  )
+}
+
+// Download events as an .ics file (opens in Google Calendar, Apple Calendar, Outlook).
+function icsFor(list) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  const text = value => value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+  const compact = iso => iso.replaceAll('-', '')
+  const after = iso => {
+    const date = new Date(iso + 'T00:00:00Z')
+    date.setUTCDate(date.getUTCDate() + 1)
+    return date.toISOString().slice(0, 10)
+  }
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Club Desk//EN', 'CALSCALE:GREGORIAN',
+    ...list.flatMap(event => ['BEGIN:VEVENT', 'UID:' + event.id + '@clubdesk', 'DTSTAMP:' + stamp,
+      'DTSTART;VALUE=DATE:' + compact(event.day), 'DTEND;VALUE=DATE:' + compact(after(event.day)),
+      'SUMMARY:' + text(event.title), 'DESCRIPTION:' + text(event.goal), 'END:VEVENT']),
+    'END:VCALENDAR'].join('\r\n') + '\r\n'
+}
+
+function downloadIcs(list, name) {
+  if (!list.length) return report(new Error('No events to export yet. Mark an event as "I am taking part" first.'))
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([icsFor(list)], { type: 'text/calendar' }))
+  link.download = name + '.ics'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+// Uses the Calendar tab and panel already in index.html (builds them only if they are missing).
+function addCalendarView() {
+  let pane = byId('calendar')
+  if (!pane) {
+    const anchor = byId('board')
+    if (!anchor) return
+    pane = node('section', undefined, 'panel')
+    pane.id = 'calendar'
+    pane.hidden = true
+    const top = node('div', undefined, 'panel-top')
+    const title = node('h2', 'Calendar')
+    title.id = 'calendar-heading'
+    const filters = node('div', undefined, 'filters')
+    const previous = button('Previous', () => {})
+    previous.id = 'prev-month'
+    const next = button('Next', () => {})
+    next.id = 'next-month'
+    filters.append(previous, next)
+    top.append(title, filters)
+    const grid = node('div', undefined, 'calendar-grid')
+    grid.id = 'calendar-grid'
+    pane.append(top, grid)
+    anchor.after(pane)
+    const tab = node('button', 'Calendar')
+    tab.type = 'button'
+    tab.dataset.view = 'calendar'
+    tab.setAttribute('aria-pressed', 'false')
+    byId('views').append(tab)
+  }
+  byId('prev-month').addEventListener('click', () => shiftMonth(-1))
+  byId('next-month').addEventListener('click', () => shiftMonth(1))
+  byId('prev-month').parentElement.append(
+    button('My events (.ics)', () => downloadIcs(calendar?.events.filter(event => event.going) || [], 'my-events')),
+    button('All events (.ics)', () => downloadIcs(calendar?.events || [], 'club-events')))
+  const hint = node('p', 'Dark blocks are events, yellow blocks are task deadlines. A tick marks events you are taking part in.', 'task-meta')
+  hint.style.padding = '0 1rem'
+  const heading = node('h2', 'Events I am taking part in')
+  heading.style.cssText = 'padding: 1rem 1rem .4rem; font-size: 1.08rem'
+  const mine = node('ul', undefined, 'records')
+  mine.id = 'calendar-mine'
+  byId('calendar-grid').before(hint)
+  byId('calendar-grid').after(heading, mine)
+}
+addCalendarView()
 
 byId('new-event').addEventListener('click', () => setupEditor('New event', [
   field('Event name', 'title', { max: 90 }), field('Event date', 'day', { type: 'date' }),
