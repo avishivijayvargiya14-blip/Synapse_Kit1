@@ -12,6 +12,8 @@ let eventId
 let snapshot
 let view = 'board'
 let save
+let allEvents = []
+let shownMonth
 
 function node(tag, text, className) {
   const item = document.createElement(tag)
@@ -82,6 +84,7 @@ function renderNavigation(events) {
 async function selectEvent(id, events, data) {
   eventId = id
   renderNavigation(events)
+  allEvents = events  
   byId('notice').textContent = ''
   byId('task-search').value = ''
   byId('task-filter').value = ''
@@ -142,9 +145,40 @@ function render(data) {
   }))
   if (!activity.length) byId('activity').append(node('li', 'Event activity will appear here.'))
   renderTasks()
+  shownMonth = new Date(event.day.slice(0, 7) + '-01')
+  renderCalendar()
 }
 
 function renderTasks() {
+  function renderCalendar() {
+  const year = shownMonth.getUTCFullYear()
+  const month = shownMonth.getUTCMonth()
+  const key = shownMonth.toISOString().slice(0, 7)
+  byId('calendar-heading').textContent = shownMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+  const cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(name => node('strong', name))
+  for (let i = 0; i < shownMonth.getUTCDay(); i++) cells.push(node('div'))
+
+  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  for (let number = 1; number <= days; number++) {
+    const day = key + '-' + String(number).padStart(2, '0')
+    const cell = node('div', undefined, 'day')
+    cell.append(node('span', number))
+    for (const event of allEvents.filter(event => event.day === day)) {
+      cell.append(button(event.title, () => selectEvent(event.id, allEvents).catch(report), 'cal-event'))
+    }
+    for (const task of snapshot.tasks.filter(task => task.due === day)) {
+      cell.append(button(task.title, () => showTask(task), 'cal-task'))
+    }
+    cells.push(cell)
+  }
+  byId('calendar-grid').replaceChildren(...cells)
+}
+
+function changeMonth(step) {
+  shownMonth.setUTCMonth(shownMonth.getUTCMonth() + step)
+  renderCalendar()
+}
   if (!snapshot) return
   const { tasks, people } = snapshot
   const filter = byId('task-filter').value
@@ -338,6 +372,8 @@ byId('sign-out').addEventListener('click', async () => {
 byId('views').addEventListener('click', event => {
   if (event.target.dataset.view) showView(event.target.dataset.view)
 })
+byId('prev-month').addEventListener('click', () => changeMonth(-1))
+byId('next-month').addEventListener('click', () => changeMonth(1))
 byId('task-search').addEventListener('input', renderTasks)
 byId('task-filter').addEventListener('change', renderTasks)
 byId('close-editor').addEventListener('click', () => editor.close())

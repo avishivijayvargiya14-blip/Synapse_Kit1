@@ -136,3 +136,9 @@ dialog::backdrop { background: #111f3799; }
 #assistant-form { display: grid; gap: .8rem; }
 #assistant-context { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 #assistant-question { resize: vertical; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 12px; }
+.calendar-grid > strong { text-align: center; }
+.day { min-height: 80px; padding: 4px; border: 1px solid #ddd; }
+.day button { display: block; width: 100%; margin-top: 4px; padding: 2px 4px; font-size: 11px; text-align: left; overflow-wrap: anywhere; }
+.day .cal-event { background: #1f3a5f; color: #fff; }
+.day .cal-task { background: #fff2cc; color: #000; }
