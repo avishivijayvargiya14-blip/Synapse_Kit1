@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { assignTask, claimTask, createEvent, createTask, getEvent, listEvents, PlannerError, reviewTask, updateTask } from './planner.mjs'
+import { getCalendar, setParticipation } from './calendar.mjs'
 import { actorFor, signIn, signOut } from './auth.mjs'
 import { analyzeNotes } from './notes.mjs'
 
@@ -65,6 +66,13 @@ createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/api/events') return send(response, 200, listEvents())
     if (method === 'POST' && pathname === '/api/events') {
       return send(response, 201, createEvent(actor, await readJson(request)))
+    }
+    // Calendar: month view data and "I am taking part"
+    if (method === 'GET' && pathname === '/api/calendar') return send(response, 200, getCalendar(actor))
+    const goingPath = pathname.match(/^\/api\/events\/([\w-]+)\/participation$/)
+    if (goingPath && method === 'POST') {
+      const { going } = await readJson(request)
+      return send(response, 200, setParticipation(goingPath[1], actor, going === true))
     }
     const eventPath = pathname.match(/^\/api\/events\/([\w-]+)(\/tasks)?$/)
     if (eventPath && method === 'GET' && !eventPath[2]) return send(response, 200, getEvent(eventPath[1]))
