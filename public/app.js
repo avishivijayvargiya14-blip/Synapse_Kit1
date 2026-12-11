@@ -65,6 +65,7 @@ async function openWorkspace(person) {
   byId('avatar').textContent = actor.name[0]
   byId('new-event').hidden = !canManage()
   byId('new-task').hidden = !canManage()
+  importButton.hidden = !canManage()
   const events = await api('events')
   await selectEvent(events[0].id, events)
 }
@@ -273,7 +274,7 @@ function briefing() {
   const today = new Date().toLocaleDateString('en-CA')
   const owner = task => names.get(task.owner_id) || 'unassigned'
   const lines = []
-   if (canManage()) {
+  if (canManage()) {
     lines.push(event.title + ' is ' + status + (reasons?.length ? ' (' + reasons.join(', ') + ').' : '.'))
     const take = (list, make) => list.forEach(task => lines.push(make(task)))
     take(tasks.filter(task => task.status === 'blocked'),
@@ -358,6 +359,90 @@ byId('assistant-form').addEventListener('submit', event => {
   out.style.color = 'inherit'
   out.textContent = 'Suggested next steps, generated from this event\u2019s live task data:\n\n' + briefing()
 })
+// Meeting notes -> reviewable drafts. The server finds what is new, what is already on
+// the board (and where the notes disagree with it), and what is not a task at all.
+function ownerSelect(name, selected) {
+  const wrapper = node('label', 'Owner')
+  const select = node('select')
+  select.name = name
+  select.append(Object.assign(node('option', 'Unassigned'), { value: '' }))
+  for (const person of snapshot.people) {
+    select.append(Object.assign(node('option', person.name + ' · ' + person.role), { value: person.id, selected: person.id === selected }))
+  }
+  wrapper.append(select)
+  return wrapper
+}
+
+function draftBlock(item, index) {
+  const box = node('div')
+  const pick = node('input')
+  pick.type = 'checkbox'
+  pick.name = 'pick-' + index
+  pick.checked = Boolean(item.due) && item.confidence !== 'low'
+  const head = node('label', ' Add to ' + item.eventTitle)
+  head.prepend(pick)
+  box.append(head, field('Title', 'title-' + index, { value: item.title, max: 120 }), ownerSelect('owner-' + index, item.ownerId),
+    field('Due date (the notes do not always give one)', 'due-' + index, { type: 'date', value: item.due || '', required: false }),
+    field('Essential for event day', 'essential-' + index, { type: 'checkbox', required: false }),
+    node('p', 'From the notes: "' + item.source + '"', 'task-meta'))
+  for (const line of item.notes) box.append(node('p', line, 'task-meta'))
+  box.append(node('hr'))
+  return box
+}
+
+function showDrafts(items) {
+  const fresh = items.filter(item => item.kind === 'new')
+  const known = items.filter(item => item.kind === 'existing')
+  const skipped = items.filter(item => item.kind === 'skipped')
+  const parts = [node('p', fresh.length + ' new, ' + known.length + ' already on the board, ' + skipped.length + ' not tasks. Nothing is created until you confirm.', 'task-meta')]
+  if (fresh.length) parts.push(node('strong', 'New tasks'), ...fresh.map(draftBlock))
+  if (known.length) {
+    parts.push(node('strong', 'Already on the board'))
+    for (const item of known) {
+      const line = item.eventTitle + ' · ' + item.match.title + ' (' + (item.match.ownerName || 'no owner') + ', ' + labels[item.match.status] + ')'
+      parts.push(node('p', (item.conflict ? 'Needs a look: ' : 'Consistent: ') + line, 'task-meta'),
+        ...item.notes.map(note => node('p', note, 'task-meta')))
+    }
+  }
+  if (skipped.length) {
+    const details = node('details')
+    details.append(node('summary', 'Not tasks (' + skipped.length + ')'),
+      ...skipped.map(item => node('p', '"' + item.source + '" ' + item.reason, 'task-meta')))
+    parts.push(details)
+  }
+  setupEditor('Review drafts from notes', parts, fresh.length ? 'Add ticked tasks' : undefined, fresh.length ? async values => {
+    let data
+    for (const [index, item] of fresh.entries()) {
+      if (!('pick-' + index in values)) continue
+      if (!values['due-' + index]) throw new Error('Choose a due date for "' + values['title-' + index] + '".')
+      data = await api('events/' + item.eventId + '/tasks', {
+        title: values['title-' + index], due: values['due-' + index],
+        essential: 'essential-' + index in values, ownerId: values['owner-' + index] || undefined
+      })
+    }
+    if (!data) throw new Error('Tick at least one draft, or close this window.')
+    return data
+  } : undefined)
+}
+
+function importNotes() {
+  setupEditor('Import meeting notes', [
+    node('p', 'Paste raw notes. Use a ## heading per event, named like the event.', 'task-meta'),
+    field('Meeting notes', 'text', { type: 'textarea', max: 6000 })
+  ])
+  const find = button('Find tasks', async () => {
+    find.disabled = true
+    byId('editor-error').textContent = ''
+    try { showDrafts((await api('notes/analyze', { text: fields.querySelector('textarea').value })).items) }
+    catch (error) { byId('editor-error').textContent = error.message; find.disabled = false }
+  }, 'primary')
+  actions.append(find)
+}
+
+const importButton = button('Import notes', importNotes)
+importButton.className = byId('ask-ai').className
+byId('new-task').before(importButton)
+
 byId('new-event').addEventListener('click', () => setupEditor('New event', [
   field('Event name', 'title', { max: 90 }), field('Event date', 'day', { type: 'date' }),
   field('Event goal', 'goal', { type: 'textarea', max: 280 })

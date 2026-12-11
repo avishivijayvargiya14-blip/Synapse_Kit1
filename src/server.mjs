@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { assignTask, claimTask, createEvent, createTask, getEvent, listEvents, PlannerError, reviewTask, updateTask } from './planner.mjs'
 import { actorFor, signIn, signOut } from './auth.mjs'
+import { analyzeNotes } from './notes.mjs'
 
 const types = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }
 const staticFiles = new Map(Object.entries(types).map(([path, [file, type]]) => [
@@ -57,6 +58,9 @@ createServer(async (request, response) => {
       await readJson(request)
       signOut(request, response)
       return send(response, 200, { signedOut: true })
+    }
+    if (method === 'POST' && pathname === '/api/notes/analyze') {
+      return send(response, 200, analyzeNotes(actor, (await readJson(request)).text))
     }
     if (method === 'GET' && pathname === '/api/events') return send(response, 200, listEvents())
     if (method === 'POST' && pathname === '/api/events') {
